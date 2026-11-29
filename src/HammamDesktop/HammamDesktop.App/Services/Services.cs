@@ -1059,12 +1059,31 @@ public class TicketService : ITicketService
 
         var now = DateTime.UtcNow;
         await using var db = await _dbFactory.CreateDbContextAsync();
-        await db.Tickets
+        var updated = await db.Tickets
             .Where(t => ticketIds.Contains(t.Id))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(t => t.SyncStatus, StatusSynced)
                 .SetProperty(t => t.SyncedAt, now)
                 .SetProperty(t => t.LastSyncError, (string?)null));
+
+        if (updated >= ticketIds.Count)
+            return;
+
+        // Filet de sécurité : un ticket accepté par le serveur mais non marqué localement serait renvoyé
+        // indéfiniment (boucle observée en production : « 100 mis à jour » toutes les 20 s).
+        // Cause possible : identifiant écrit dans une autre casse par un outil externe.
+        // On marque ticket par ticket, sans tenir compte de la casse.
+        Serilog.Log.Error(
+            "Seulement {Updated}/{Expected} tickets marqués synchronisés : marquage ticket par ticket",
+            updated, ticketIds.Count);
+
+        foreach (var id in ticketIds)
+        {
+            var idText = id.ToString();
+            await db.Database.ExecuteSqlInterpolatedAsync($@"
+                UPDATE tickets SET SyncStatus = {StatusSynced}, SyncedAt = {now}, LastSyncError = NULL
+                WHERE upper(Id) = upper({idText}) AND SyncStatus <> {StatusSynced}");
+        }
     }
 
     public async Task MarkSyncFailedAsync(IReadOnlyCollection<Guid> ticketIds, string reason)
@@ -1232,7 +1251,10 @@ public class SyncService : ISyncService, IDisposable
                 }
 
                 var (successIds, failedIds) = outcome.Value;
+                // Jamais deux fois le même ticket dans un passage, même accepté :
+                // si son marquage local échouait, il ne doit pas tourner en boucle.
                 sentThisRun.UnionWith(failedIds);
+                sentThisRun.UnionWith(successIds);
                 await _ticketService.MarkAsSyncedAsync(successIds);
                 await _ticketService.MarkSyncFailedAsync(failedIds, "Refusé par le serveur");
 

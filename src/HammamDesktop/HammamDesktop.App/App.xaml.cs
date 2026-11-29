@@ -200,6 +200,21 @@ public partial class App : Application
                OR (SyncStatus = 'Pending' AND TicketNumber LIKE 'LEGACY-%' AND length(TicketNumber) < 39)
         ");
 
+        // Identifiants écrits en minuscules (outils externes) : EF Core les compare en MAJUSCULES,
+        // ces tickets ne pouvaient jamais être marqués « synchronisés » et repartaient en boucle.
+        try
+        {
+            await dbContext.Database.ExecuteSqlRawAsync(@"
+                UPDATE tickets
+                SET Id = upper(Id), EmployeId = upper(EmployeId), HammamId = upper(HammamId), TypeTicketId = upper(TypeTicketId)
+                WHERE Id <> upper(Id) OR EmployeId <> upper(EmployeId) OR HammamId <> upper(HammamId) OR TypeTicketId <> upper(TypeTicketId)
+            ");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Normalisation de la casse des identifiants de tickets impossible");
+        }
+
         // Profils invalides laissés par d'anciennes versions (cache de api/auth/profiles, Id vide)
         await dbContext.Database.ExecuteSqlRawAsync(
             "DELETE FROM employe_profiles WHERE Id = '00000000-0000-0000-0000-000000000000'");
