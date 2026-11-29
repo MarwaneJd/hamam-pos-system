@@ -1429,6 +1429,13 @@ public class ConnectivityService : IConnectivityService, IDisposable
     private readonly object _stateLock = new();
     private bool _lastState;
     private int _periodicCheckRunning;
+    private int _consecutiveFailures;
+
+    /// <summary>
+    /// ADSL instable : une seule réponse lente ne doit pas faire basculer en "hors ligne"
+    /// (sinon la synchro est sautée et l'indicateur clignote). Il faut 2 échecs de suite.
+    /// </summary>
+    private const int FailuresBeforeOffline = 2;
 
     public event EventHandler<bool>? ConnectivityChanged;
 
@@ -1480,6 +1487,15 @@ public class ConnectivityService : IConnectivityService, IDisposable
     {
         lock (_stateLock)
         {
+            if (isOnline)
+            {
+                _consecutiveFailures = 0;
+            }
+            else if (++_consecutiveFailures < FailuresBeforeOffline && _lastState)
+            {
+                return; // échec isolé : on reste "en ligne"
+            }
+
             if (_lastState == isOnline)
                 return;
             _lastState = isOnline;

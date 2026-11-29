@@ -94,7 +94,7 @@ public partial class App : Application
         services.AddHttpClient("HammamApiFast", client =>
         {
             client.BaseAddress = new Uri(configuration["ApiSettings:BaseUrl"]!);
-            client.Timeout = TimeSpan.FromSeconds(2);
+            client.Timeout = TimeSpan.FromSeconds(4); // ADSL lent : 2 s donnait de faux "hors ligne"
         });
 
         // ViewModels
