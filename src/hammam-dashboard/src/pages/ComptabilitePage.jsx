@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Calculator,
   Building2,
@@ -14,7 +14,8 @@ import {
   Receipt,
   Download,
   FileSpreadsheet,
-  User
+  User,
+  CalendarRange
 } from 'lucide-react';
 import api from '../services/api';
 import * as XLSX from 'xlsx';
@@ -41,10 +42,24 @@ export default function ComptabilitePage() {
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [activePeriod, setActivePeriod] = useState('today');
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportYear, setExportYear] = useState(new Date().getFullYear());
+  const [exportingYear, setExportingYear] = useState(false);
+
+  // Changement de hammam / employé / période : on ferme toute saisie en cours (sinon elle restait
+  // ouverte sur la ligne de l'ancien filtre) puis on se place sur la première ligne à saisir.
+  const autoFocusFirstRef = useRef(false);
+  // Évite qu'une réponse lente d'un ancien filtre écrase celle du filtre actuel
+  const resumeRequestRef = useRef(0);
 
   useEffect(() => { fetchHammams(); }, []);
   useEffect(() => { if (selectedHammam) { fetchEmployes(); setSelectedEmploye(''); } }, [selectedHammam]);
-  useEffect(() => { if (selectedHammam) fetchResume(); }, [selectedHammam, dateDebut, dateFin, selectedEmploye]);
+  useEffect(() => {
+    setInlineEdit(null);
+    if (selectedHammam) {
+      autoFocusFirstRef.current = true;
+      fetchResume();
+    }
+  }, [selectedHammam, dateDebut, dateFin, selectedEmploye]);
 
   const fetchHammams = async () => {
     try {
@@ -68,6 +83,7 @@ export default function ComptabilitePage() {
 
   const fetchResume = async () => {
     if (!selectedHammam) return;
+    const requestId = ++resumeRequestRef.current;
     setLoading(true);
     try {
       const params = { hammamId: selectedHammam, dateDebut, dateFin };
@@ -75,11 +91,23 @@ export default function ComptabilitePage() {
       const response = await api.get('/comptabilite/resume', {
         params
       });
+      if (requestId !== resumeRequestRef.current) return; // réponse d'un ancien filtre : ignorée
       setResumeData(response.data);
+
+      if (autoFocusFirstRef.current) {
+        autoFocusFirstRef.current = false;
+        // Saisie possible seulement avec un employé : curseur sur la première ligne sans remis
+        if (selectedEmploye) {
+          const jours = response.data?.jours || [];
+          const firstIndex = jours.findIndex(j => j.montantRemis === null || j.montantRemis === undefined);
+          if (firstIndex >= 0) startInlineEdit(jours[firstIndex], firstIndex);
+        }
+      }
     } catch (error) {
       console.error('Erreur chargement résumé:', error);
+    } finally {
+      if (requestId === resumeRequestRef.current) setLoading(false);
     }
-    setLoading(false);
   };
 
   const startInlineEdit = (jour, index) => {
@@ -120,6 +148,46 @@ export default function ComptabilitePage() {
       alert('Erreur lors de la sauvegarde');
     }
     setSaving(false);
+  };
+
+  // Annule un remis déjà enregistré : la ligne revient à « Saisir... » (En attente)
+  const annulerRemis = async (jour) => {
+    if (!jour.versementId) return;
+    if (!window.confirm(`Annuler le remis de ${formatMoney(jour.montantRemis)} du ${formatDate(jour.date)} ?`)) return;
+    setSaving(true);
+    try {
+      await api.delete(`/comptabilite/versement/${jour.versementId}`);
+      setInlineEdit(null);
+      await fetchResume();
+    } catch (error) {
+      console.error('Erreur annulation remis:', error);
+      alert("Erreur lors de l'annulation du remis");
+    }
+    setSaving(false);
+  };
+
+  // Passer à une autre ligne SANS enregistrer (la ligne quittée reste telle quelle)
+  const moveInlineEdit = (delta) => {
+    if (!inlineEdit || !resumeData?.jours) return;
+    const target = inlineEdit.index + delta;
+    if (target < 0 || target >= resumeData.jours.length) { setInlineEdit(null); return; }
+    startInlineEdit(resumeData.jours[target], target);
+  };
+
+  const onInlineKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      // Case vide : on passe simplement à la ligne suivante
+      if (!inlineEdit.value) moveInlineEdit(1); else saveInlineEdit(true);
+    } else if (e.key === 'Escape') {
+      setInlineEdit(null);
+    } else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault(); // sinon la flèche change la valeur du champ nombre
+      moveInlineEdit(1);
+    } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault();
+      moveInlineEdit(-1);
+    }
   };
 
   const viewJourDetail = async (date) => {
@@ -222,6 +290,141 @@ export default function ComptabilitePage() {
     document.body.appendChild(link); link.click(); document.body.removeChild(link);
   };
 
+  // ═══════════ Bilan annuel : par mois, une ligne par employé + total du mois ═══════════
+  const buildBilanAnnuel = async () => {
+    const year = Number(exportYear);
+    const dateDebutAn = `${year}-01-01`;
+    const dateFinAn = `${year}-12-31`;
+
+    // Tous les employés du hammam (actifs ou non : un ancien employé a pu travailler cette année)
+    const empResponse = await api.get('/employes');
+    const employesHammam = empResponse.data.filter(e => e.hammamId === selectedHammam);
+
+    const fetchAn = (employeId) => api.get('/comptabilite/resume', {
+      params: { hammamId: selectedHammam, dateDebut: dateDebutAn, dateFin: dateFinAn, ...(employeId ? { employeId } : {}) }
+    }).then(r => r.data);
+
+    const [global, ...parEmploye] = await Promise.all([fetchAn(null), ...employesHammam.map(e => fetchAn(e.id))]);
+
+    const parMois = (resume) => {
+      const mois = Array.from({ length: 12 }, () => ({ jours: 0, tickets: 0, theorique: 0, remis: 0 }));
+      (resume?.jours || []).forEach(j => {
+        // Lecture directe "AAAA-MM-JJ" : pas de décalage de fuseau horaire sur le 1er du mois
+        const [a, mm] = String(j.date).slice(0, 10).split('-').map(Number);
+        if (a !== year) return;
+        const m = mois[mm - 1];
+        if (j.nombreTickets > 0) m.jours += 1;
+        m.tickets += j.nombreTickets || 0;
+        m.theorique += j.montantTheorique || 0;
+        m.remis += j.montantRemis || 0;
+      });
+      return mois;
+    };
+
+    const moisGlobal = parMois(global);
+    const employesMois = employesHammam
+      .map((e, i) => ({ nom: `${e.prenom} ${e.nom}`.trim(), mois: parMois(parEmploye[i]) }))
+      .filter(e => e.mois.some(m => m.tickets > 0 || m.remis > 0));
+
+    const nomMois = (i) => new Date(Date.UTC(year, i, 1)).toLocaleDateString('fr-FR', { month: 'long', timeZone: 'UTC' });
+    const ligne = (mois, employe, m) => ({
+      'Mois': mois, 'Employé': employe, 'Jours travaillés': m.jours, 'Tickets': m.tickets,
+      'Théorique (DH)': +m.theorique.toFixed(2), 'Remis (DH)': +m.remis.toFixed(2), 'Écart (DH)': +(m.remis - m.theorique).toFixed(2)
+    });
+
+    const zero = () => ({ jours: 0, tickets: 0, theorique: 0, remis: 0 });
+    const add = (a, m) => ({ jours: a.jours + m.jours, tickets: a.tickets + m.tickets, theorique: a.theorique + m.theorique, remis: a.remis + m.remis });
+    const somme = (mois) => mois.reduce(add, zero());
+    const actif = (m) => m.tickets > 0 || m.remis > 0;
+    const NON_ATTRIBUE = 'Non attribué (ancien employé)';
+
+    // Chaque mois : une ligne par employé, puis TOTAL DU MOIS = somme des employés (A + B).
+    // Si le hammam a des tickets d'un employé qui n'existe plus, ils apparaissent sur une ligne
+    // « Non attribué » pour que le total reste exact.
+    const lignes = [];
+    const nonAttribueParMois = Array.from({ length: 12 }, zero);
+    moisGlobal.forEach((g, i) => {
+      if (!actif(g)) return; // mois sans activité
+      const libelle = nomMois(i).charAt(0).toUpperCase() + nomMois(i).slice(1);
+      let total = zero();
+      employesMois.forEach(e => {
+        if (actif(e.mois[i])) { lignes.push(ligne(libelle, e.nom, e.mois[i])); total = add(total, e.mois[i]); }
+      });
+      const reste = { jours: 0, tickets: g.tickets - total.tickets, theorique: g.theorique - total.theorique, remis: g.remis - total.remis };
+      if (reste.tickets !== 0 || Math.abs(reste.theorique) > 0.005 || Math.abs(reste.remis) > 0.005) {
+        lignes.push(ligne(libelle, NON_ATTRIBUE, reste));
+        total = add(total, reste);
+        nonAttribueParMois[i] = reste;
+      }
+      total.jours = g.jours; // jours d'ouverture du hammam (pas la somme : A et B peuvent travailler le même jour)
+      lignes.push(ligne(libelle, `TOTAL ${libelle.toUpperCase()}`, total));
+      lignes.push({});
+    });
+
+    // Récapitulatif de l'année : total de chaque employé, puis TOTAL GÉNÉRAL = A + B
+    lignes.push({ 'Mois': `RÉCAPITULATIF ${year}` });
+    let general = zero();
+    employesMois.forEach(e => {
+      const t = somme(e.mois);
+      lignes.push(ligne(`Année ${year}`, `Total ${e.nom}`, t));
+      general = add(general, t);
+    });
+    const nonAttribueAnnee = somme(nonAttribueParMois);
+    if (actif(nonAttribueAnnee)) {
+      lignes.push(ligne(`Année ${year}`, NON_ATTRIBUE, nonAttribueAnnee));
+      general = add(general, nonAttribueAnnee);
+    }
+    general.jours = somme(moisGlobal).jours;
+    lignes.push(ligne(`Année ${year}`, 'TOTAL GÉNÉRAL', general));
+
+    const hammamName = hammams.find(h => h.id === selectedHammam)?.nom || 'hammam';
+    return { lignes, hammamName, year, hasData: actif(general) };
+  };
+
+  const COLONNES_BILAN = ['Mois', 'Employé', 'Jours travaillés', 'Tickets', 'Théorique (DH)', 'Remis (DH)', 'Écart (DH)'];
+
+  const exportBilanAnnuel = async (format) => {
+    if (!selectedHammam) return;
+    setExportingYear(true);
+    try {
+      const { lignes, hammamName, year, hasData } = await buildBilanAnnuel();
+      if (!hasData) { alert(`Aucune donnée pour ${year}`); return; }
+      const fileBase = `bilan_${hammamName.replace(/\s+/g, '_')}_${year}`;
+      let blob, fileName;
+
+      if (format === 'csv') {
+        const sep = ';';
+        const fmt = (v) => typeof v === 'number' ? String(v).replace('.', ',') : (v ?? '');
+        const csv = [`Bilan ${year} - ${hammamName}`, COLONNES_BILAN.join(sep),
+          ...lignes.map(l => COLONNES_BILAN.map(c => fmt(l[c])).join(sep))].join('\n');
+        blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+        fileName = `${fileBase}.csv`;
+      } else {
+        const ws = XLSX.utils.json_to_sheet(lignes, { header: COLONNES_BILAN, origin: 'A3' });
+        XLSX.utils.sheet_add_aoa(ws, [[`Bilan ${year} - ${hammamName}`]], { origin: 'A1' });
+        ws['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 16 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 15 }];
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, `Bilan ${year}`);
+        const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        fileName = `${fileBase}.xlsx`;
+      }
+
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = fileName;
+      document.body.appendChild(link); link.click(); document.body.removeChild(link);
+      setShowExportMenu(false);
+    } catch (error) {
+      console.error('Erreur export bilan annuel:', error);
+      alert("Erreur lors de l'export du bilan annuel");
+    } finally {
+      setExportingYear(false);
+    }
+  };
+
+  const anneesDisponibles = Array.from({ length: 4 }, (_, i) => new Date().getFullYear() - i);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -235,14 +438,15 @@ export default function ComptabilitePage() {
         </div>
         {/* Export */}
         <div className="relative">
-          <button onClick={() => setShowExportMenu(!showExportMenu)} disabled={!resumeData?.jours?.length || loading}
+          <button onClick={() => setShowExportMenu(!showExportMenu)} disabled={!selectedHammam || loading}
             className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white rounded-lg font-medium transition-colors">
             <Download className="w-5 h-5" /> Exporter <ChevronDown className="w-4 h-4" />
           </button>
           {showExportMenu && (
-            <div className="absolute right-0 mt-2 w-48 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
+            <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
+              <p className="px-4 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Période affichée</p>
               <button onClick={() => { exportToCSV(); setShowExportMenu(false); }}
-                className="w-full flex items-center gap-3 px-4 py-3 text-white hover:bg-slate-700 rounded-t-lg transition-colors">
+                className="w-full flex items-center gap-3 px-4 py-3 text-white hover:bg-slate-700 transition-colors">
                 <Download className="w-5 h-5 text-green-400" />
                 <div className="text-left"><p className="font-medium">CSV</p><p className="text-xs text-slate-400">Format universel</p></div>
               </button>
@@ -251,6 +455,28 @@ export default function ComptabilitePage() {
                 <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
                 <div className="text-left"><p className="font-medium">Excel (.xlsx)</p><p className="text-xs text-slate-400">Microsoft Excel</p></div>
               </button>
+
+              {/* Bilan annuel du hammam : par mois et par employé */}
+              <div className="border-t border-slate-700 px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2 flex items-center gap-2">
+                  <CalendarRange className="w-4 h-4" /> Bilan annuel du hammam
+                </p>
+                <select value={exportYear} onChange={(e) => setExportYear(e.target.value)}
+                  className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm mb-2 focus:ring-2 focus:ring-emerald-500">
+                  {anneesDisponibles.map(a => <option key={a} value={a}>{a}</option>)}
+                </select>
+                <div className="flex gap-2">
+                  <button onClick={() => exportBilanAnnuel('csv')} disabled={exportingYear}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded-lg text-sm">
+                    <Download className="w-4 h-4 text-green-400" /> CSV
+                  </button>
+                  <button onClick={() => exportBilanAnnuel('xlsx')} disabled={exportingYear}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white rounded-lg text-sm">
+                    <FileSpreadsheet className="w-4 h-4 text-emerald-400" /> Excel
+                  </button>
+                </div>
+                {exportingYear && <p className="text-xs text-slate-400 mt-2">Préparation du bilan...</p>}
+              </div>
             </div>
           )}
         </div>
@@ -394,13 +620,19 @@ export default function ComptabilitePage() {
                           onChange={(e) => setInlineEdit({ ...inlineEdit, value: e.target.value })}
                           className="w-28 bg-slate-700 border border-emerald-500 rounded px-2 py-1.5 text-white text-right font-medium focus:ring-2 focus:ring-emerald-500"
                           placeholder="0.00" autoFocus
-                          onKeyDown={(e) => { if (e.key === 'Enter') saveInlineEdit(true); if (e.key === 'Escape') setInlineEdit(null); }} />
+                          title="Entrée : valider (case vide = ligne suivante) · ↓/Tab : ligne suivante · ↑ : ligne précédente · Échap : fermer"
+                          onKeyDown={onInlineKeyDown} />
                         <button onClick={() => saveInlineEdit()} disabled={!inlineEdit.value || saving}
                           className="p-1.5 bg-emerald-500 text-white rounded hover:bg-emerald-600 disabled:opacity-50">
                           <Check className="w-4 h-4" />
                         </button>
-                        <button onClick={() => setInlineEdit(null)} className="p-1.5 bg-slate-600 text-white rounded hover:bg-slate-500">
+                        <button onClick={() => setInlineEdit(null)} title="Annuler la saisie"
+                          className="p-1.5 bg-red-500 text-white rounded hover:bg-red-600">
                           <X className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => moveInlineEdit(1)} title="Passer à la ligne suivante sans saisir"
+                          className="p-1.5 bg-slate-600 text-white rounded hover:bg-slate-500">
+                          <ChevronDown className="w-4 h-4" />
                         </button>
                       </div>
                     ) : (
@@ -413,7 +645,16 @@ export default function ComptabilitePage() {
                         onClick={() => selectedEmploye && startInlineEdit(jour, idx)}
                         title={!selectedEmploye ? "Sélectionnez un employé pour saisir son remis" : ""}>
                         {jour.montantRemis !== null && jour.montantRemis !== undefined ? (
-                          <span className="text-lg font-semibold text-yellow-400">{formatMoney(jour.montantRemis)}</span>
+                          <span className="inline-flex items-center gap-2 justify-end">
+                            <span className="text-lg font-semibold text-yellow-400">{formatMoney(jour.montantRemis)}</span>
+                            {selectedEmploye && jour.versementId && (
+                              <button onClick={(e) => { e.stopPropagation(); annulerRemis(jour); }} disabled={saving}
+                                title="Annuler ce remis (revient à « Saisir... »)"
+                                className="p-1 bg-red-500/20 text-red-400 rounded hover:bg-red-500 hover:text-white disabled:opacity-50">
+                                <X className="w-4 h-4" />
+                              </button>
+                            )}
+                          </span>
                         ) : selectedEmploye ? (
                           <span className="text-emerald-400 underline italic">Saisir...</span>
                         ) : (
