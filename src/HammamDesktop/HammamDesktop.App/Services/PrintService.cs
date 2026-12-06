@@ -129,6 +129,26 @@ public class PrintService : IPrintService
     }
 
     /// <summary>
+    /// Police du nom du hammam : même police et même taille si le nom tient sur une ligne dans la zone
+    /// réellement imprimable (48 mm), sinon taille réduite par pas de 0,5 pt jusqu'à ce qu'il tienne.
+    /// </summary>
+    private static Font FitToPrintableWidth(Graphics g, string text, Font baseFont, float drawWidth)
+    {
+        const float minSize = 10f;
+        var maxWidth = Math.Min(drawWidth, PRINTABLE_WIDTH_MM * 3.937f);
+        var font = new Font(baseFont.FontFamily, baseFont.Size, baseFont.Style);
+
+        while (font.Size > minSize && g.MeasureString(text, font).Width > maxWidth)
+        {
+            var smaller = new Font(baseFont.FontFamily, font.Size - 0.5f, baseFont.Style);
+            font.Dispose();
+            font = smaller;
+        }
+
+        return font;
+    }
+
+    /// <summary>
     /// Trouve la meilleure police disponible pour l'arabe
     /// </summary>
     private static string GetArabicFontFamily()
@@ -213,8 +233,10 @@ public class PrintService : IPrintService
         // ═══════════════════════════════════════
         // NOM DU HAMMAM EN ARABE (gros, centré)
         // ═══════════════════════════════════════
-        var arabicSize = g.MeasureString(hammamArabe, fontArabicTitle);
-        g.DrawString(hammamArabe, fontArabicTitle, brush, 
+        // Nom long : taille réduite juste assez pour tenir sur une ligne (sinon les dernières lettres disparaissaient)
+        using var fontHammam = FitToPrintableWidth(g, hammamArabe, fontArabicTitle, width);
+        var arabicSize = g.MeasureString(hammamArabe, fontHammam);
+        g.DrawString(hammamArabe, fontHammam, brush, 
             new RectangleF(x, y, width, arabicSize.Height + 6), centerFormat);
         y += arabicSize.Height + 3;
 
@@ -351,9 +373,10 @@ public class PrintService : IPrintService
             arabicName = _currentCloture.HammamNom;
         }
         
-        var arabicSize = g.MeasureString(arabicName, fontArabicTitle);
+        using var fontHammam = FitToPrintableWidth(g, arabicName, fontArabicTitle, width);
+        var arabicSize = g.MeasureString(arabicName, fontHammam);
         float arabicX = x + (width - arabicSize.Width) / 2;
-        g.DrawString(arabicName, fontArabicTitle, brush, 
+        g.DrawString(arabicName, fontHammam, brush, 
             new RectangleF(x, y, width, arabicSize.Height + 4), rtlCenterFormat);
         y += arabicSize.Height + 5;
 
