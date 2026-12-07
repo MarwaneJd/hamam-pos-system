@@ -64,6 +64,17 @@ public interface ITicketRepository : IRepository<Ticket>
 /// <summary>
 /// Repository spécifique pour les Versements
 /// </summary>
+public interface IRefreshTokenRepository
+{
+    Task AddAsync(RefreshToken token);
+    /// <summary>Jeton non révoqué et non expiré correspondant à ce hash, ou null</summary>
+    Task<RefreshToken?> GetActiveByHashAsync(string tokenHash);
+    Task RevokeAsync(RefreshToken token);
+    Task RevokeAllForEmployeAsync(Guid employeId);
+    /// <summary>Supprime les jetons expirés ou révoqués depuis plus de 7 jours</summary>
+    Task<int> PurgeAsync();
+}
+
 public interface IVersementRepository : IRepository<Versement>
 {
     Task<IEnumerable<Versement>> GetByHammamIdAsync(Guid hammamId, DateTime from, DateTime to);

@@ -31,7 +31,7 @@ WORKDIR /app
 RUN adduser --disabled-password --gecos "" appuser
 
 # Create logs and uploads directories
-RUN mkdir -p /app/logs /app/uploads && chown -R appuser:appuser /app/logs /app/uploads
+RUN mkdir -p /app/logs /app/uploads /app/keys && chown -R appuser:appuser /app/logs /app/uploads /app/keys
 
 COPY --from=build /app/publish .
 

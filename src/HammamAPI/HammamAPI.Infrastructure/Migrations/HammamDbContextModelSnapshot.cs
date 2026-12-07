@@ -109,12 +109,12 @@ namespace HammamAPI.Infrastructure.Migrations
                         {
                             Id = new Guid("00000000-0000-0000-0000-000000000001"),
                             Actif = true,
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 19, 54, DateTimeKind.Utc).AddTicks(1331),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 429, DateTimeKind.Utc).AddTicks(8982),
                             HammamId = new Guid("11111111-1111-1111-1111-111111111111"),
                             Icone = "User1",
                             Langue = "FR",
                             Nom = "Administrateur",
-                            PasswordHash = "$2a$11$qMDuOTSkMQ1YyLC2UU7O/On76hYC3Xc2YTbUYRowkcszmrx5GMSAu",
+                            PasswordHash = "$2a$11$X4L3u1xLIgvimL1CtKf9/.oN2tEqUTvw04PSCbmDohWCzgcCfIBsS",
                             Prenom = "System",
                             Role = "Admin",
                             Username = "admin"
@@ -181,7 +181,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = true,
                             Adresse = "123 Rue Principale, Casablanca",
                             Code = "HAM001",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6918),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7412),
                             Nom = "Hammam Centre",
                             NomArabe = "",
                             PrefixeTicket = 100000
@@ -192,7 +192,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = true,
                             Adresse = "45 Boulevard Anfa, Casablanca",
                             Code = "HAM002",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6924),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7422),
                             Nom = "Hammam Anfa",
                             NomArabe = "",
                             PrefixeTicket = 100000
@@ -203,7 +203,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = true,
                             Adresse = "78 Rue Maarif, Casablanca",
                             Code = "HAM003",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6927),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7429),
                             Nom = "Hammam Maarif",
                             NomArabe = "",
                             PrefixeTicket = 100000
@@ -214,7 +214,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = true,
                             Adresse = "12 Avenue Hassan II, Casablanca",
                             Code = "HAM004",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6928),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7434),
                             Nom = "Hammam Hay Mohammadi",
                             NomArabe = "",
                             PrefixeTicket = 100000
@@ -225,7 +225,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = true,
                             Adresse = "90 Derb Sultan, Casablanca",
                             Code = "HAM005",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6930),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7437),
                             Nom = "Hammam Derb Sultan",
                             NomArabe = "",
                             PrefixeTicket = 100000
@@ -236,11 +236,50 @@ namespace HammamAPI.Infrastructure.Migrations
                             Actif = false,
                             Adresse = "34 Quartier Sidi Moumen, Casablanca",
                             Code = "HAM006",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(6931),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7439),
                             Nom = "Hammam Sidi Moumen",
                             NomArabe = "",
                             PrefixeTicket = 100000
                         });
+                });
+
+            modelBuilder.Entity("HammamAPI.Domain.Entities.RefreshToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("EmployeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("employe_id");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_hash");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmployeId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("refresh_token", (string)null);
                 });
 
             modelBuilder.Entity("HammamAPI.Domain.Entities.Ticket", b =>
@@ -379,7 +418,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Id = new Guid("aaaa1111-1111-1111-1111-111111111111"),
                             Actif = true,
                             Couleur = "#3B82F6",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(7130),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7781),
                             Icone = "User",
                             Nom = "HOMME",
                             Ordre = 1,
@@ -390,7 +429,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Id = new Guid("aaaa2222-2222-2222-2222-222222222222"),
                             Actif = true,
                             Couleur = "#EC4899",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(7137),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7788),
                             Icone = "UserCheck",
                             Nom = "FEMME",
                             Ordre = 2,
@@ -401,7 +440,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Id = new Guid("aaaa3333-3333-3333-3333-333333333333"),
                             Actif = true,
                             Couleur = "#10B981",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(7141),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7793),
                             Icone = "Baby",
                             Nom = "ENFANT",
                             Ordre = 3,
@@ -412,7 +451,7 @@ namespace HammamAPI.Infrastructure.Migrations
                             Id = new Guid("aaaa4444-4444-4444-4444-444444444444"),
                             Actif = true,
                             Couleur = "#06B6D4",
-                            CreatedAt = new DateTime(2026, 5, 4, 12, 41, 18, 855, DateTimeKind.Utc).AddTicks(7145),
+                            CreatedAt = new DateTime(2026, 12, 7, 12, 33, 52, 227, DateTimeKind.Utc).AddTicks(7799),
                             Icone = "Droplets",
                             Nom = "DOUCHE",
                             Ordre = 4,
@@ -494,6 +533,17 @@ namespace HammamAPI.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Hammam");
+                });
+
+            modelBuilder.Entity("HammamAPI.Domain.Entities.RefreshToken", b =>
+                {
+                    b.HasOne("HammamAPI.Domain.Entities.Employe", "Employe")
+                        .WithMany()
+                        .HasForeignKey("EmployeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Employe");
                 });
 
             modelBuilder.Entity("HammamAPI.Domain.Entities.Ticket", b =>

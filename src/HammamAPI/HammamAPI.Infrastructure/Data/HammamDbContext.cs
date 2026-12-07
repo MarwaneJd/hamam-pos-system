@@ -17,6 +17,7 @@ public class HammamDbContext : DbContext
     public DbSet<TypeTicket> TypeTickets => Set<TypeTicket>();
     public DbSet<Ticket> Tickets => Set<Ticket>();
     public DbSet<Versement> Versements => Set<Versement>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -165,6 +166,27 @@ public class HammamDbContext : DbContext
                   .WithMany()
                   .HasForeignKey(v => v.HammamId)
                   .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Configuration RefreshToken (sessions du tableau de bord)
+        modelBuilder.Entity<RefreshToken>(entity =>
+        {
+            entity.ToTable("refresh_token");
+            entity.HasKey(r => r.Id);
+            entity.Property(r => r.Id).HasColumnName("id");
+            entity.Property(r => r.EmployeId).HasColumnName("employe_id");
+            entity.Property(r => r.TokenHash).HasColumnName("token_hash").HasMaxLength(64).IsRequired();
+            entity.Property(r => r.CreatedAt).HasColumnName("created_at");
+            entity.Property(r => r.ExpiresAt).HasColumnName("expires_at");
+            entity.Property(r => r.RevokedAt).HasColumnName("revoked_at");
+
+            entity.HasIndex(r => r.TokenHash).IsUnique();
+            entity.HasIndex(r => r.EmployeId);
+
+            entity.HasOne(r => r.Employe)
+                  .WithMany()
+                  .HasForeignKey(r => r.EmployeId)
+                  .OnDelete(DeleteBehavior.Cascade);
         });
 
         // Seed des données initiales

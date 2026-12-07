@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HammamAPI.Application.DTOs;
 using HammamAPI.Application.Services;
+using HammamAPI.Domain.Entities;
 using HammamAPI.Domain.Interfaces;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
@@ -16,14 +17,38 @@ namespace HammamAPI.Application.Services.Implementations;
 public class AuthService : IAuthService
 {
     private readonly IEmployeRepository _employeRepository;
+    private readonly IRefreshTokenRepository _refreshTokenRepository;
     private readonly IConfiguration _configuration;
-    private readonly Dictionary<Guid, string> _refreshTokens = new(); // En production: stocker en base
 
-    public AuthService(IEmployeRepository employeRepository, IConfiguration configuration)
+    public AuthService(
+        IEmployeRepository employeRepository,
+        IRefreshTokenRepository refreshTokenRepository,
+        IConfiguration configuration)
     {
         _employeRepository = employeRepository;
+        _refreshTokenRepository = refreshTokenRepository;
         _configuration = configuration;
     }
+
+    /// <summary>
+    /// Enregistre le jeton en base (seulement son hash). Avant : dictionnaire en mémoire dans un service
+    /// Scoped, donc vidé à la fin de chaque requête — le renouvellement de session ne marchait jamais.
+    /// </summary>
+    private async Task StoreRefreshTokenAsync(Guid employeId, string refreshToken)
+    {
+        var days = int.TryParse(_configuration["JwtSettings:RefreshTokenDays"], out var d) && d > 0 ? d : 30;
+        await _refreshTokenRepository.AddAsync(new RefreshToken
+        {
+            Id = Guid.NewGuid(),
+            EmployeId = employeId,
+            TokenHash = HashToken(refreshToken),
+            CreatedAt = DateTime.UtcNow,
+            ExpiresAt = DateTime.UtcNow.AddDays(days)
+        });
+    }
+
+    private static string HashToken(string token) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     public async Task<LoginResponse?> LoginAsync(LoginRequest request)
     {
@@ -53,9 +78,9 @@ public class AuthService : IAuthService
         // Générer les tokens
         var token = GenerateJwtToken(employe);
         var refreshToken = GenerateRefreshToken();
-        
-        // Stocker le refresh token (en production: en base de données)
-        _refreshTokens[employe.Id] = refreshToken;
+
+        await _refreshTokenRepository.PurgeAsync();
+        await StoreRefreshTokenAsync(employe.Id, refreshToken);
 
         var expiresAt = DateTime.UtcNow.AddHours(
             int.Parse(_configuration["JwtSettings:ExpirationHours"] ?? "8")
@@ -85,22 +110,27 @@ public class AuthService : IAuthService
 
     public async Task<LoginResponse?> RefreshTokenAsync(string refreshToken)
     {
-        // Trouver l'employé associé au refresh token
-        var employeId = _refreshTokens.FirstOrDefault(x => x.Value == refreshToken).Key;
-        
-        if (employeId == Guid.Empty)
+        if (string.IsNullOrWhiteSpace(refreshToken))
             return null;
 
-        var employe = await _employeRepository.GetByIdAsync(employeId);
-        
+        // Trouver le jeton actif (non révoqué, non expiré) en base
+        var stored = await _refreshTokenRepository.GetActiveByHashAsync(HashToken(refreshToken));
+        if (stored == null)
+            return null;
+
+        var employe = await _employeRepository.GetByIdAsync(stored.EmployeId);
+
         if (employe == null || !employe.Actif)
             return null;
+
+        // Rotation : l'ancien jeton ne sert qu'une fois
+        await _refreshTokenRepository.RevokeAsync(stored);
 
         // Générer de nouveaux tokens
         var newToken = GenerateJwtToken(employe);
         var newRefreshToken = GenerateRefreshToken();
-        
-        _refreshTokens[employe.Id] = newRefreshToken;
+
+        await StoreRefreshTokenAsync(employe.Id, newRefreshToken);
 
         var expiresAt = DateTime.UtcNow.AddHours(
             int.Parse(_configuration["JwtSettings:ExpirationHours"] ?? "8")
@@ -128,10 +158,10 @@ public class AuthService : IAuthService
         );
     }
 
-    public Task<bool> LogoutAsync(Guid employeId)
+    public async Task<bool> LogoutAsync(Guid employeId)
     {
-        _refreshTokens.Remove(employeId);
-        return Task.FromResult(true);
+        await _refreshTokenRepository.RevokeAllForEmployeAsync(employeId);
+        return true;
     }
 
     public Task<bool> ValidateTokenAsync(string token)

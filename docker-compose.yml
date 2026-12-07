@@ -1,4 +1,9 @@
-version: '3.8'
+# Logs Docker limités (sinon ils grossissent sans fin sur le disque du VPS) : 3 fichiers de 10 Mo par conteneur
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   # ============================================
@@ -8,6 +13,7 @@ services:
     image: postgres:15-alpine
     container_name: hammam-db
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: hammam_db
       POSTGRES_USER: postgres
@@ -31,6 +37,7 @@ services:
       dockerfile: Dockerfile
     container_name: hammam-api
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       db:
         condition: service_healthy
@@ -42,11 +49,14 @@ services:
       JwtSettings__Audience: HammamClients
       CorsSettings__AllowedOrigins: ${CORS_ORIGINS}
       UseInMemoryDatabase: "false"
+      # Clés de chiffrement ASP.NET conservées entre les redémarrages (volume api_keys)
+      DataProtection__KeysPath: /app/keys
     ports:
       - "8080:8080"
     volumes:
       - api_logs:/app/logs
       - api_uploads:/app/uploads
+      - api_keys:/app/keys
     healthcheck:
       # L'image aspnet n'a ni curl ni wget : requête HTTP faite par bash (/dev/tcp)
       test: ["CMD", "bash", "-c", 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3 && head -1 <&3 | grep -q " 200 "']
@@ -64,6 +74,7 @@ services:
       dockerfile: Dockerfile
     container_name: hammam-dashboard
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       - api
     ports:
@@ -75,4 +86,6 @@ volumes:
   api_logs:
     driver: local
   api_uploads:
+    driver: local
+  api_keys:
     driver: local

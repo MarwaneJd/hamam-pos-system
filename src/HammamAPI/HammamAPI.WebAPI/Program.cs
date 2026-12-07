@@ -5,6 +5,7 @@ using HammamAPI.Domain.Interfaces;
 using HammamAPI.Infrastructure.Data;
 using HammamAPI.Infrastructure.Data.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -49,6 +50,17 @@ builder.Services.AddScoped<IEmployeRepository, EmployeRepository>();
 builder.Services.AddScoped<ITypeTicketRepository, TypeTicketRepository>();
 builder.Services.AddScoped<ITicketRepository, TicketRepository>();
 builder.Services.AddScoped<IVersementRepository, VersementRepository>();
+builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+
+// Clés de chiffrement ASP.NET conservées sur disque (volume Docker) : sinon elles sont recréées
+// à chaque redémarrage du conteneur (avertissement "keys will not be encrypted at rest" dans les logs).
+var dataProtectionKeysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(dataProtectionKeysPath))
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("HammamAPI")
+        .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
+}
 
 // Services
 builder.Services.AddScoped<IAuthService, AuthService>();
