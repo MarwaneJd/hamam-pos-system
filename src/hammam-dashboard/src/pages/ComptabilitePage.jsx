@@ -96,11 +96,10 @@ export default function ComptabilitePage() {
 
       if (autoFocusFirstRef.current) {
         autoFocusFirstRef.current = false;
-        // Saisie possible seulement avec un employé : curseur sur la première ligne sans remis
+        // Saisie possible seulement avec un employé : curseur sur la PREMIÈRE ligne du tableau
         if (selectedEmploye) {
           const jours = response.data?.jours || [];
-          const firstIndex = jours.findIndex(j => j.montantRemis === null || j.montantRemis === undefined);
-          if (firstIndex >= 0) startInlineEdit(jours[firstIndex], firstIndex);
+          if (jours.length > 0) startInlineEdit(jours[0], 0);
         }
       }
     } catch (error) {
@@ -116,12 +115,43 @@ export default function ComptabilitePage() {
       value: jour.montantRemis?.toString() || '',
       commentaire: jour.commentaire || '',
       montantTheorique: jour.montantTheorique,
+      versementId: jour.versementId || null,
       index
     });
   };
 
+  const openRow = (index) => {
+    const jours = resumeData?.jours || [];
+    if (index >= 0 && index < jours.length) startInlineEdit(jours[index], index);
+    else setInlineEdit(null);
+  };
+
   const saveInlineEdit = async (goToNext = false) => {
-    if (!inlineEdit || !inlineEdit.value) return;
+    if (!inlineEdit) return;
+    const currentIndex = inlineEdit.index;
+    const raw = String(inlineEdit.value ?? '').trim().replace(',', '.');
+
+    // Case vide : si un remis existait, il est effacé (la ligne revient à « Saisir... ») ;
+    // sinon on passe simplement à la ligne suivante. Aucune valeur n'est obligatoire.
+    if (raw === '') {
+      if (inlineEdit.versementId) {
+        setSaving(true);
+        try {
+          await api.delete(`/comptabilite/versement/${inlineEdit.versementId}`);
+          await fetchResume();
+        } catch (error) {
+          console.error('Erreur effacement remis:', error);
+          alert("Erreur lors de l'effacement du remis");
+          setSaving(false);
+          return;
+        }
+        setSaving(false);
+      }
+      if (goToNext) openRow(currentIndex + 1); else setInlineEdit(null);
+      return;
+    }
+
+    if (Number.isNaN(parseFloat(raw))) { alert('Montant invalide'); return; }
     if (!selectedEmploye) {
       alert("Veuillez sélectionner un employé avant de saisir le remis. Le calcul de l'écart est par employé.");
       return;
@@ -132,10 +162,9 @@ export default function ComptabilitePage() {
         hammamId: selectedHammam,
         employeId: selectedEmploye,
         date: inlineEdit.date,
-        montantRemis: parseFloat(inlineEdit.value),
+        montantRemis: parseFloat(raw),
         commentaire: inlineEdit.commentaire || null
       });
-      const currentIndex = inlineEdit.index;
       setInlineEdit(null);
       await fetchResume();
 
@@ -177,8 +206,8 @@ export default function ComptabilitePage() {
   const onInlineKeyDown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      // Case vide : on passe simplement à la ligne suivante
-      if (!inlineEdit.value) moveInlineEdit(1); else saveInlineEdit(true);
+      // Valide et passe à la ligne suivante ; case vide = efface le remis existant ou passe
+      saveInlineEdit(true);
     } else if (e.key === 'Escape') {
       setInlineEdit(null);
     } else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
@@ -620,9 +649,10 @@ export default function ComptabilitePage() {
                           onChange={(e) => setInlineEdit({ ...inlineEdit, value: e.target.value })}
                           className="w-28 bg-slate-700 border border-emerald-500 rounded px-2 py-1.5 text-white text-right font-medium focus:ring-2 focus:ring-emerald-500"
                           placeholder="0.00" autoFocus
-                          title="Entrée : valider (case vide = ligne suivante) · ↓/Tab : ligne suivante · ↑ : ligne précédente · Échap : fermer"
+                          title="Entrée : valider (case vidée = remis effacé) · ↓/Tab : ligne suivante · ↑ : ligne précédente · Échap : fermer"
                           onKeyDown={onInlineKeyDown} />
-                        <button onClick={() => saveInlineEdit()} disabled={!inlineEdit.value || saving}
+                        <button onClick={() => saveInlineEdit()} disabled={saving}
+                          title={inlineEdit.value === '' && inlineEdit.versementId ? 'Effacer le remis' : 'Valider'}
                           className="p-1.5 bg-emerald-500 text-white rounded hover:bg-emerald-600 disabled:opacity-50">
                           <Check className="w-4 h-4" />
                         </button>
