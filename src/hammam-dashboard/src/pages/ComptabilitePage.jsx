@@ -46,8 +46,8 @@ export default function ComptabilitePage() {
   const [exportingYear, setExportingYear] = useState(false);
 
   // Changement de hammam / employé / période : on ferme toute saisie en cours (sinon elle restait
-  // ouverte sur la ligne de l'ancien filtre) puis on se place sur la première ligne à saisir.
-  const autoFocusFirstRef = useRef(false);
+  // ouverte sur la ligne de l'ancien filtre). Aucune case ne s'ouvre toute seule : la saisie
+  // commence seulement quand l'utilisateur clique sur une ligne (souvent il veut juste consulter).
   // Évite qu'une réponse lente d'un ancien filtre écrase celle du filtre actuel
   const resumeRequestRef = useRef(0);
 
@@ -55,10 +55,7 @@ export default function ComptabilitePage() {
   useEffect(() => { if (selectedHammam) { fetchEmployes(); setSelectedEmploye(''); } }, [selectedHammam]);
   useEffect(() => {
     setInlineEdit(null);
-    if (selectedHammam) {
-      autoFocusFirstRef.current = true;
-      fetchResume();
-    }
+    if (selectedHammam) fetchResume();
   }, [selectedHammam, dateDebut, dateFin, selectedEmploye]);
 
   const fetchHammams = async () => {
@@ -93,15 +90,6 @@ export default function ComptabilitePage() {
       });
       if (requestId !== resumeRequestRef.current) return; // réponse d'un ancien filtre : ignorée
       setResumeData(response.data);
-
-      if (autoFocusFirstRef.current) {
-        autoFocusFirstRef.current = false;
-        // Saisie possible seulement avec un employé : curseur sur la PREMIÈRE ligne du tableau
-        if (selectedEmploye) {
-          const jours = response.data?.jours || [];
-          if (jours.length > 0) startInlineEdit(jours[0], 0);
-        }
-      }
     } catch (error) {
       console.error('Erreur chargement résumé:', error);
     } finally {
